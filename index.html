@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="id" class="scroll-smooth">
 <head>
@@ -61,6 +60,15 @@
             transition: stroke-dashoffset 1s linear;
             transform: rotate(-90deg);
             transform-origin: 50% 50%;
+        }
+        /* Animasi Pop Singkat Saat Jumlah Unduhan Bertambah */
+        @keyframes countPop {
+            0% { transform: scale(1); }
+            45% { transform: scale(1.18); color: #34d399; }
+            100% { transform: scale(1); }
+        }
+        .count-pop {
+            animation: countPop 0.45s ease-out;
         }
     </style>
 </head>
@@ -139,7 +147,7 @@
                         </div>
 
                         <!-- Metadata APK -->
-                        <div class="grid grid-cols-3 gap-2 text-center mb-5">
+                        <div class="grid grid-cols-3 gap-2 text-center mb-3">
                             <div class="bg-slate-950/60 rounded-2xl p-2.5 border border-slate-800/80">
                                 <span class="text-[10px] uppercase tracking-wider text-slate-400 block">Ukuran File</span>
                                 <span class="font-extrabold text-xs sm:text-sm text-white">~14.8 MB</span>
@@ -151,6 +159,28 @@
                             <div class="bg-slate-950/60 rounded-2xl p-2.5 border border-slate-800/80">
                                 <span class="text-[10px] uppercase tracking-wider text-slate-400 block">Lisensi</span>
                                 <span class="font-extrabold text-xs sm:text-sm text-emerald-400">100% Gratis</span>
+                            </div>
+                        </div>
+
+                        <!-- =================================================================== -->
+                        <!-- [PENANDA TAMPILAN JUMLAH UNDUHAN REALTIME]                          -->
+                        <!-- Angka di #download-count-display tersinkron realtime ke Firestore.   -->
+                        <!-- Ubah angka secara manual langsung di Firebase Console -> Firestore: -->
+                        <!-- Koleksi: app_stats | Dokumen: gageh_surian_apk | Field: downloadCount -->
+                        <!-- =================================================================== -->
+                        <div id="download-stats-bar" class="flex items-center justify-between bg-slate-950/70 border border-emerald-500/20 rounded-2xl px-4 py-2.5 mb-5">
+                            <div class="flex items-center gap-2 text-xs text-slate-300">
+                                <span class="w-7 h-7 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center">
+                                    <i class="fas fa-users"></i>
+                                </span>
+                                <div class="text-left">
+                                    <span class="font-semibold block leading-tight">Total Pengunduh Selesai</span>
+                                    <span id="download-sync-status" class="text-[10px] text-emerald-400/80 font-mono">Menghubungkan live...</span>
+                                </div>
+                            </div>
+                            <div class="flex items-baseline gap-1.5">
+                                <span id="download-count-display" class="font-extrabold text-sm sm:text-base text-emerald-400 font-mono">0</span>
+                                <span class="text-[11px] text-slate-400 font-semibold">orang</span>
                             </div>
                         </div>
 
@@ -339,6 +369,7 @@
         </div>
     </div>
 
+    <!-- Script Utama Aplikasi (Tetap Global & Tidak Diubah Alurnya) -->
     <script>
         /**
          * TAUTAN RELATIF LANGSUNG KE FILE APK LOKAL
@@ -402,6 +433,11 @@
                     manualBox.classList.remove('hidden');
                     cancelBtn.innerText = "Tutup Jendela";
 
+                    // Tambah jumlah pengunduh di Firestore & tampilkan realtime
+                    if (typeof window.incrementFirestoreDownloadCount === "function") {
+                        window.incrementFirestoreDownloadCount();
+                    }
+
                     // Memicu download otomatis
                     startActualDownload();
                 }
@@ -426,5 +462,131 @@
             document.getElementById('modal-countdown').classList.add('hidden');
         }
     </script>
+
+    <!-- ===================================================================== -->
+    <!-- === [PENANDA JUMLAH UNDUHAN / FIRESTORE CONFIG & LOKASI DATA] ======== -->
+    <!-- Semua pengaturan Firebase Firestore untuk jumlah pengunduh ada di sini. -->
+    <!-- Untuk mengubah jumlah secara manual kapan saja:                       -->
+    <!--   1. Buka Firebase Console -> Firestore Database -> Data              -->
+    <!--   2. Pilih Koleksi "app_stats" -> Dokumen "gageh_surian_apk"          -->
+    <!--   3. Edit angka pada field "downloadCount" -> otomatis update live!   -->
+    <!-- ===================================================================== -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+        import {
+            getFirestore,
+            doc,
+            setDoc,
+            updateDoc,
+            onSnapshot,
+            increment,
+            serverTimestamp
+        } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+        // 1. Konfigurasi Firebase Project
+        const firebaseConfig = {
+            apiKey: "AIzaSyDUj0vSZPUZJ7-4RVCsWk6m-770kBd6iHc",
+            authDomain: "gageh-surian.firebaseapp.com",
+            projectId: "gageh-surian",
+            storageBucket: "gageh-surian.firebasestorage.app",
+            messagingSenderId: "156906661043",
+            appId: "1:156906661043:web:af2e3d561edca735487cc6"
+        };
+
+        // 2. Pengaturan Lokasi Dokumen & Nilai Awal Firestore
+        const FIRESTORE_COLLECTION = "app_stats";        // <-- NAMA KOLEKSI FIRESTORE
+        const FIRESTORE_DOC_ID     = "gageh_surian_apk"; // <-- NAMA DOKUMEN FIRESTORE
+        const FIRESTORE_FIELD      = "downloadCount";    // <-- NAMA FIELD ANGKA DI FIRESTORE
+        const INITIAL_DOWNLOAD_COUNT = 0;                // <-- ANGKA AWAL JIKA DOKUMEN BELUM ADA
+        const DOWNLOAD_STEP          = 1;                // <-- PENAMBAHAN PER 1X UNDUHAN SELESAI
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const statsDocRef = doc(db, FIRESTORE_COLLECTION, FIRESTORE_DOC_ID);
+
+        let lastRenderedCount = null;
+
+        function renderRealtimeDownloadCount(newCount, animate = false) {
+            const countEl = document.getElementById("download-count-display");
+            if (!countEl) return;
+
+            const safeCount = Math.max(0, Number(newCount) || 0);
+            countEl.innerText = safeCount.toLocaleString("id-ID");
+
+            if (animate) {
+                countEl.classList.remove("count-pop");
+                void countEl.offsetWidth;
+                countEl.classList.add("count-pop");
+            }
+            lastRenderedCount = safeCount;
+        }
+
+        function setSyncStatus(text, isLive = true) {
+            const statusEl = document.getElementById("download-sync-status");
+            if (!statusEl) return;
+            statusEl.innerText = text;
+            statusEl.className = isLive
+                ? "text-[10px] text-emerald-400/90 font-mono"
+                : "text-[10px] text-amber-400/90 font-mono";
+        }
+
+        // Tampilkan nilai awal sementara sebelum snapshot pertama tiba
+        renderRealtimeDownloadCount(INITIAL_DOWNLOAD_COUNT, false);
+
+        // 3. Listener Realtime: Otomatis Jalan untuk Semua Pengunjung (Termasuk Baru)
+        onSnapshot(
+            statsDocRef,
+            async (docSnap) => {
+                if (docSnap.exists()) {
+                    const data = docSnap.data();
+                    const remoteCount = typeof data[FIRESTORE_FIELD] === "number"
+                        ? data[FIRESTORE_FIELD]
+                        : INITIAL_DOWNLOAD_COUNT;
+
+                    const shouldAnimate = lastRenderedCount !== null && remoteCount !== lastRenderedCount;
+                    renderRealtimeDownloadCount(remoteCount, shouldAnimate);
+                    setSyncStatus("● Live Realtime", true);
+                } else {
+                    // Jika dokumen belum pernah dibuat di Firestore, buat otomatis
+                    renderRealtimeDownloadCount(INITIAL_DOWNLOAD_COUNT, false);
+                    try {
+                        await setDoc(statsDocRef, {
+                            [FIRESTORE_FIELD]: INITIAL_DOWNLOAD_COUNT,
+                            updatedAt: serverTimestamp()
+                        }, { merge: true });
+                        setSyncStatus("● Live Realtime", true);
+                    } catch (err) {
+                        console.warn("Firestore init doc gagal (cek Firestore Rules):", err);
+                        setSyncStatus("Mode offline / cek rules", false);
+                    }
+                }
+            },
+            (error) => {
+                console.warn("Gagal membaca data realtime Firestore:", error);
+                setSyncStatus("Mode offline / cek rules", false);
+            }
+        );
+
+        // 4. Fungsi Penambah Jumlah Saat Hitung Mundur 5 Detik Selesai
+        window.incrementFirestoreDownloadCount = async function () {
+            try {
+                await updateDoc(statsDocRef, {
+                    [FIRESTORE_FIELD]: increment(DOWNLOAD_STEP),
+                    updatedAt: serverTimestamp()
+                });
+            } catch (err) {
+                // Jika dokumen belum ada saat update pertama kali, buat dengan nilai awal + step
+                try {
+                    await setDoc(statsDocRef, {
+                        [FIRESTORE_FIELD]: INITIAL_DOWNLOAD_COUNT + DOWNLOAD_STEP,
+                        updatedAt: serverTimestamp()
+                    }, { merge: true });
+                } catch (innerErr) {
+                    console.warn("Gagal menambah jumlah unduhan ke Firestore:", innerErr);
+                }
+            }
+        };
+    </script>
+    <!-- === [AKHIR PENANDA JUMLAH UNDUHAN / FIRESTORE] ======================= -->
 </body>
 </html>
